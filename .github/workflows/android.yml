@@ -1,11 +1,11 @@
 
-name: Build CSL DGR Security APK
+name: CSL DGR Security APK Build
 
 on:
   workflow_dispatch:
   push:
     paths:
-      - '**.zip'
+      - '*.zip'
       - '.github/workflows/android.yml'
 
 jobs:
@@ -24,11 +24,11 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: |
-            platforms;android-35
-            build-tools;35.0.0
-      
+
+      - name: Install Android Packages
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -37,35 +37,67 @@ jobs:
 
       - name: Extract Android Project
         id: project
-        shell: bash
         run: |
-          ZIP_FILE=$(find . -maxdepth 3 -type f -iname 'DOC-20261213-WA0044*.zip' -print -quit)
+          mkdir -p project
+
+          ZIP_FILE=$(find . -maxdepth 2 -type f -name '*.zip' -not -path './.git/*' | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ZIP file not found"
+            echo "ERROR: Android project ZIP not found"
             exit 1
           fi
 
-          mkdir -p extracted
-          unzip -oq "$ZIP_FILE" -d extracted
+          echo "Found ZIP: $ZIP_FILE"
+          unzip -q "$ZIP_FILE" -d project
 
-          PROJECT_DIR=$(dirname "$(find extracted -type f -name settings.gradle.kts -print -quit)")
+          GRADLEW=$(find project -type f -name gradlew | head -n 1)
 
-          if [ -z "$PROJECT_DIR" ] || [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
-            echo "Android project not found"
-            exit 1
+          if [ -n "$GRADLEW" ]; then
+            PROJECT_DIR=$(dirname "$GRADLEW")
+            echo "wrapper=true" >> "$GITHUB_OUTPUT"
+          else
+            SETTINGS=$(find project -type f \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)
+
+            if [ -z "$SETTINGS" ]; then
+              echo "ERROR: Android Gradle project not found in ZIP"
+              exit 1
+            fi
+
+            PROJECT_DIR=$(dirname "$SETTINGS")
+            echo "wrapper=false" >> "$GITHUB_OUTPUT"
           fi
 
-          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
       - name: Build APK
         run: |
-          gradle -p "${{ steps.project.outputs.project_dir }}" --no-daemon :app:assembleDebug
+          PROJECT_DIR="${{ steps.project.outputs.dir }}"
+
+          if [ "${{ steps.project.outputs.wrapper }}" = "true" ]; then
+            chmod +x "$PROJECT_DIR/gradlew"
+            cd "$PROJECT_DIR"
+            ./gradlew --no-daemon assembleDebug
+          else
+            gradle --no-daemon -p "$PROJECT_DIR" assembleDebug
+          fi
+
+      - name: Find APK
+        id: apk
+        run: |
+          APK=$(find project -type f -name '*.apk' -path '*/outputs/apk/debug/*' | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK file not generated"
+            exit 1
+          fi
+
+          echo "path=$APK" >> "$GITHUB_OUTPUT"
+          echo "APK found: $APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: CSL-DGR-SECURITY-APK
-          path: extracted/**/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.apk.outputs.path }}
           if-no-files-found: error
           
