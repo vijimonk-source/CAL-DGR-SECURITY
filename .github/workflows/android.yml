@@ -13,6 +13,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -23,8 +24,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # GitHub's Ubuntu runner already includes Android SDK. Avoid the
-      # setup-android action's obsolete "tools" package installation.
       - name: Install required Android SDK packages
         shell: bash
         run: |
@@ -32,56 +31,54 @@ jobs:
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort | tail -n 1)"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
           if [ -z "$SDKMANAGER" ]; then
             echo "sdkmanager was not found under $SDK_ROOT/cmdline-tools"
             exit 1
           fi
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Extract and locate Android project
-        id: project
+      - name: Locate Android project root
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p extracted_project
-          ZIP_FILE="$(find . -maxdepth 3 -type f -iname '*.zip' -not -path './.git/*' | sort | head -n 1)"
-          if [ -z "${ZIP_FILE:-}" ]; then
-            echo "No project ZIP found in the repository."
-            exit 1
+          rm -rf extracted_project android_build_src
+          mkdir -p android_build_src
+
+          if [ -f "app/build.gradle.kts" ] || [ -f "app/build.gradle" ]; then
+            cp -R . android_build_src/
+          else
+            ZIP_FILE=$(ls -t *.zip 2>/dev/null | head -n 1 || true)
+            if [ -z "$ZIP_FILE" ]; then
+              echo "No ZIP file or Android project found."
+              exit 1
+            fi
+            echo "Extracting: $ZIP_FILE"
+            mkdir -p extracted_project
+            unzip -q "$ZIP_FILE" -d extracted_project
+            FOUND_DIR=$(find extracted_project -maxdepth 3 -name "build.gradle.kts" -o -name "build.gradle" | grep "/app/" | head -n 1 | xargs -r dirname | xargs -r dirname || true)
+            if [ -z "$FOUND_DIR" ]; then
+              echo "Could not find app/build.gradle.kts or app/build.gradle in the ZIP."
+              exit 1
+            fi
+            cp -R "$FOUND_DIR"/. android_build_src/
           fi
-          echo "Extracting: $ZIP_FILE"
-          unzip -q -o "$ZIP_FILE" -d extracted_project
-          APP_GRADLE="$(find extracted_project -type f \( -path '*/app/build.gradle.kts' -o -path '*/app/build.gradle' \) | head -n 1)"
-          if [ -z "${APP_GRADLE:-}" ]; then
-            echo "Could not find app/build.gradle.kts or app/build.gradle in the ZIP."
-            find extracted_project -maxdepth 5 -type f | head -n 100
-            exit 1
-          fi
-          PROJECT_DIR="$(dirname "$(dirname "$APP_GRADLE")")"
-          if [ ! -f "$PROJECT_DIR/settings.gradle.kts" ] && [ ! -f "$PROJECT_DIR/settings.gradle" ]; then
-            echo "Gradle settings file not found in $PROJECT_DIR"
-            exit 1
-          fi
-          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Building project: $PROJECT_DIR"
 
       - name: Build Debug APK
-        run: gradle --no-daemon -p "${{ steps.project.outputs.project_dir }}" assembleDebug
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd android_build_src
+          gradle assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: CSL-DGR-SECURITY-APK
-          path: ${{ steps.project.outputs.project_dir }}/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+          path: android_build_src/app/build/outputs/apk/debug/*.apk
           
