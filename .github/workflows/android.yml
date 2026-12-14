@@ -1,11 +1,11 @@
-name: CSL DGR Security APK Build
+
+name: Build CSL DGR APK
 
 on:
-  workflow_dispatch:
   push:
-    paths:
-      - '**/*.zip'
-      - '.github/workflows/android.yml'
+    branches:
+      - main
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -24,61 +24,42 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install required Android SDK packages
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK Licenses
         shell: bash
         run: |
-          set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          set -e
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort | tail -n 1)
           if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager was not found under $SDK_ROOT/cmdline-tools"
+            echo "sdkmanager not found"
             exit 1
           fi
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-34" "build-tools;34.0.0"
+          "$SDKMANAGER" --licenses < <(yes y 2>/dev/null) || true
 
-      - name: Set up Gradle 8.9
+      - name: Install Android SDK Packages
+        shell: bash
+        run: |
+          set -e
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort | tail -n 1)
+          "$SDKMANAGER" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Locate Android project root
-        shell: bash
-        run: |
-          set -euo pipefail
-          rm -rf extracted_project android_build_src
-          mkdir -p android_build_src
-
-          if [ -f "app/build.gradle.kts" ] || [ -f "app/build.gradle" ]; then
-            cp -R . android_build_src/
-          else
-            ZIP_FILE=$(ls -t *.zip 2>/dev/null | head -n 1 || true)
-            if [ -z "$ZIP_FILE" ]; then
-              echo "No ZIP file or Android project found."
-              exit 1
-            fi
-            echo "Extracting: $ZIP_FILE"
-            mkdir -p extracted_project
-            unzip -q "$ZIP_FILE" -d extracted_project
-            FOUND_DIR=$(find extracted_project -maxdepth 3 -name "build.gradle.kts" -o -name "build.gradle" | grep "/app/" | head -n 1 | xargs -r dirname | xargs -r dirname || true)
-            if [ -z "$FOUND_DIR" ]; then
-              echo "Could not find app/build.gradle.kts or app/build.gradle in the ZIP."
-              exit 1
-            fi
-            cp -R "$FOUND_DIR"/. android_build_src/
-          fi
-
       - name: Build Debug APK
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd android_build_src
-          gradle assembleDebug --no-daemon --stacktrace
+        run: gradle --no-daemon assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: CSL-DGR-SECURITY-APK
-          path: android_build_src/app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
           
