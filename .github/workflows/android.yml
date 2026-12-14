@@ -24,27 +24,33 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android SDK Licenses
+      - name: Configure Android SDK
         shell: bash
         run: |
-          set -e
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort | tail -n 1)
-          if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager not found"
-            exit 1
-          fi
-          "$SDKMANAGER" --licenses < <(yes y 2>/dev/null) || true
+          set -euo pipefail
+          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
 
-      - name: Install Android SDK Packages
+      - name: Accept Android Licenses
         shell: bash
         run: |
-          set -e
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort | tail -n 1)
-          "$SDKMANAGER" \
-            "platform-tools" \
+          python3 - <<'PY'
+          import os, glob, subprocess, sys
+          sdk = os.environ.get("ANDROID_HOME")
+          tools = glob.glob(sdk + "/cmdline-tools/*/bin/sdkmanager")
+          if not tools:
+              raise SystemExit("sdkmanager not found")
+          result = subprocess.run(
+              [sorted(tools)[-1], "--licenses"],
+              input="y\n" * 100,
+              text=True
+          )
+          sys.exit(result.returncode)
+          PY
+
+      - name: Install SDK Packages
+        run: |
+          sdkmanager "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
@@ -53,8 +59,14 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Debug APK
-        run: gradle --no-daemon assembleDebug --stacktrace
+      - name: Build APK
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --stacktrace
+          else
+            gradle assembleDebug --stacktrace
+          fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
