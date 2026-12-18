@@ -42,36 +42,55 @@ jobs:
           mkdir -p app/src/main/res/mipmap-xxhdpi
           mkdir -p app/src/main/res/mipmap-xxxhdpi
 
-          # Generate mipmap icons from icon.png if it exists
-          if [ -f "icon.png" ]; then
-            pip install pillow
-            python3 - << 'PYEOF'
-          from PIL import Image
-          img = Image.open("icon.png").convert("RGBA")
+          pip install pillow
+          python3 - << 'PYEOF'
+          import math, os
+          from PIL import Image, ImageDraw, ImageFont
+
+          img = None
+          if os.path.exists("icon.png"):
+              try:
+                  with open("icon.png", "rb") as f:
+                      header = f.read(8)
+                  if header.startswith(b"\x89PNG\r\n\x1a\n") or header.startswith(b"\xff\xd8\xff"):
+                      img = Image.open("icon.png").convert("RGBA")
+                      img.load()
+                      print("Using valid icon.png")
+                  else:
+                      print("icon.png is not a valid PNG/JPEG header; using fallback emblem")
+              except Exception as e:
+                  print("icon.png failed to open; using fallback emblem:", e)
+
+          if img is None:
+              size = 512
+              img = Image.new("RGBA", (size, size), (5, 13, 28, 255))
+              d = ImageDraw.Draw(img)
+              cx, cy = 256, 256
+              for i in range(20):
+                  ang = (2 * math.pi * i) / 20
+                  x1, y1 = cx + math.cos(ang) * 195, cy + math.sin(ang) * 195
+                  x2, y2 = cx + math.cos(ang) * 232, cy + math.sin(ang) * 232
+                  d.line([(x1, y1), (x2, y2)], fill=(56, 189, 248, 255), width=24)
+              d.ellipse([54, 54, 458, 458], outline=(56, 189, 248, 255), width=18)
+              d.polygon([(115, 290), (350, 290), (405, 225), (362, 225), (332, 262), (138, 262)], fill=(250, 204, 21, 255))
+              d.rectangle([285, 155, 330, 232], fill=(239, 68, 68, 255))
+              d.text((195, 335), "CSL DGR", fill=(248, 113, 113, 255), font=ImageFont.load_default())
+
           w, h = img.size
           side = min(w, h)
-          left = (w - side) // 2
-          top = (h - side) // 2
-          sq = img.crop((left, top, left + side, top + side))
+          sq = img.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2))
 
-          sizes = {
-            "mipmap-mdpi": 48,
-            "mipmap-hdpi": 72,
-            "mipmap-xhdpi": 96,
-            "mipmap-xxhdpi": 144,
-            "mipmap-xxxhdpi": 192,
-          }
-          for folder, px in sizes.items():
-            resized = sq.resize((px, px), Image.Resampling.LANCZOS)
-            resized.save(f"app/src/main/res/{folder}/ic_launcher.png")
-            resized.save(f"app/src/main/res/{folder}/ic_launcher_round.png")
-          print("Generated all mipmap icons from icon.png")
+          for folder, px in {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }.items():
+              resized = sq.resize((px, px), Image.Resampling.LANCZOS)
+              resized.save(f"app/src/main/res/{folder}/ic_launcher.png")
+              resized.save(f"app/src/main/res/{folder}/ic_launcher_round.png")
           PYEOF
-            ICON_ATTR='android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"'
-          else
-            echo "WARNING: icon.png not found in repository root. Building without custom icon."
-            ICON_ATTR=""
-          fi
 
           cat << 'EOF' > settings.gradle
           pluginManagement {
@@ -152,7 +171,7 @@ jobs:
           }
           EOF
 
-          cat << EOF > app/src/main/AndroidManifest.xml
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET" />
@@ -160,7 +179,8 @@ jobs:
             <application
                 android:allowBackup="true"
                 android:label="CSL DGR Security"
-                ${ICON_ATTR}
+                android:icon="@mipmap/ic_launcher"
+                android:roundIcon="@mipmap/ic_launcher_round"
                 android:theme="@style/Theme.AppCompat.Light.NoActionBar"
                 android:usesCleartextTraffic="true">
               <activity
@@ -282,6 +302,16 @@ jobs:
               exit 0
             fi
             echo "Gradle attempt $i failed, waiting before retry..."
+            sleep 15
+          done
+          exit 1
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CSL-DGR-Security-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+empt $i failed, waiting before retry..."
             sleep 15
           done
           exit 1
