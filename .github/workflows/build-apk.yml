@@ -217,7 +217,7 @@ jobs:
           import androidx.appcompat.app.AppCompatActivity;
 
           public class MainActivity extends AppCompatActivity {
-            private static final String APP_URL = "https://vijimonk-source.github.io/csl-dgr-security-app/";
+            private static final String APP_URL = "https://vijimonk-source.github.io/CAL-DGR-SECURITY/";
             private static final int FILE_CHOOSER_REQUEST_CODE = 1001;
             private WebView webView;
             private ValueCallback<Uri[]> filePathCallback;
